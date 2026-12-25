@@ -39,11 +39,11 @@ class WelcomeScreen extends StatelessWidget {
           style: Theme.of(context).textTheme.headlineSmall,
         ),
         const SizedBox(height: 24),
-        const Card(
+        Card(
           child: ListTile(
-            leading: Icon(Icons.payments_outlined),
-            title: Text('Карго тариф'),
-            subtitle: Text('Доод үнэ 3000 ₮'),
+            leading: const Icon(Icons.payments_outlined),
+            title: const Text('Карго тариф'),
+            subtitle: const Text('Доод үнэ ${CargoRules.minimum} ₮'),
             trailing: Text('${CargoRules.tariff} ₮/кг'),
           ),
         ),

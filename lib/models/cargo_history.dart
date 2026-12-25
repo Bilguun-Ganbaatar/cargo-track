@@ -12,7 +12,7 @@ class CargoHistory {
   Map<String, dynamic> toMap() => {
     'cargo_id': cargoId,
     'status': status.index,
-    'changed_at': changedAt.toIso8601String(),
+    'changed_at': changedAt.toUtc().toIso8601String(),
   };
   factory CargoHistory.fromMap(Map<String, dynamic> map) => CargoHistory(
     cargoId: map['cargo_id'] as String,

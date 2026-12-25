@@ -12,12 +12,14 @@ extension CargoStatusLabel on CargoStatus {
 
 class CargoRules {
   static const studentCode = '22B1NUM6552';
-  static const tariff = 2700;
+  static const minimum = 3000;
+  static final tariff =
+      2500 + 100 * int.parse(studentCode.substring(studentCode.length - 1));
   static bool validWeight(double kg) => kg.isFinite && kg > 0 && kg <= 1000;
   static int price(double kg) {
     if (!validWeight(kg)) throw ArgumentError('Жин буруу байна');
     final amount = (kg * tariff).round();
-    return amount < 3000 ? 3000 : amount;
+    return amount < minimum ? minimum : amount;
   }
 
   static bool canAdvance(CargoStatus from, CargoStatus to, double? weight) =>

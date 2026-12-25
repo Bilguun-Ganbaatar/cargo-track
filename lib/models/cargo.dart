@@ -1,3 +1,4 @@
+import '../core/validators.dart';
 import '../core/cargo_rules.dart';
 
 class Cargo {
@@ -19,12 +20,12 @@ class Cargo {
   Map<String, dynamic> toMap() => {
     'id': id,
     'owner_id': ownerId,
-    'track_code': trackCode,
+    'track_code': Validators.normalizeTrack(trackCode),
     'description': description,
     'status': status.index,
     'weight': weight,
     'price': price,
-    'created_at': createdAt.toIso8601String(),
+    'created_at': createdAt.toUtc().toIso8601String(),
   };
   factory Cargo.fromMap(Map<String, dynamic> map) => Cargo(
     id: map['id'] as String,
