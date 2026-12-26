@@ -1,0 +1,10 @@
+import fs from 'node:fs';
+const path='android/app/google-services.json';
+if(!fs.existsSync(path))throw Error('README.md → Firebase тохиргоо. '+path+' файл хэрэгтэй.');
+const {project_info:p,client}=JSON.parse(fs.readFileSync(path,'utf8'));
+const app=client.find(c=>c.client_info.android_client_info?.package_name==='mn.edu.student.cargo_track');
+if(!app)throw Error('Android package mn.edu.student.cargo_track олдсонгүй');
+const config={PROJECT_ID:p.project_id,API_KEY:app.api_key[0].current_key,APP_ID:app.client_info.mobilesdk_app_id,SENDER_ID:String(p.project_number)};
+if(Object.values(config).some(v=>!v)||config.PROJECT_ID.startsWith('demo-'))throw Error('Firebase тохиргоо буруу');
+fs.writeFileSync('.dart_tool/cargo.json',JSON.stringify(config));
+console.log('Firebase project',config.PROJECT_ID);

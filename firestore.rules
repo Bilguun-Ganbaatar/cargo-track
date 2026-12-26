@@ -1,0 +1,47 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() {return request.auth != null;}
+    function role(r) {return signed() && get(/databases/$(database)/documents/accounts/$(request.auth.uid)).data.role == r;}
+    function customer() {return role('customer');}
+    function admin() {return role('admin');}
+    function own(d) {return signed() && d.owner == request.auth.uid;}
+    function cargo(id) {return /databases/$(database)/documents/cargos/$(id);}
+    function track(code) {return /databases/$(database)/documents/tracks/$(code);}
+    match /accounts/{uid} {
+      allow read: if signed() && (request.auth.uid == uid || admin());
+      allow create: if signed() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['role','name','phone'])
+        && request.resource.data.role == 'customer'
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60
+        && request.resource.data.phone.matches('^[6-9][0-9]{7}$')
+        && request.auth.token.email == request.resource.data.phone + '@cargo.example.com';
+    }
+    match /tracks/{code} {
+      allow get: if customer();
+      allow create: if customer() && code.matches('^[A-Z0-9]{8,20}$')
+        && request.resource.data.keys().hasOnly(['id']) && request.resource.data.id.matches('^[A-Za-z0-9]{20}$')
+        && own(getAfter(cargo(request.resource.data.id)).data)
+        && getAfter(cargo(request.resource.data.id)).data.code == code;
+      allow delete: if customer() && own(get(cargo(resource.data.id)).data)
+        && (!existsAfter(cargo(resource.data.id)) || getAfter(cargo(resource.data.id)).data.code != code);
+    }
+    match /cargos/{id} {
+      function valid(d) {
+        return d.keys().hasOnly(['code','description','owner','status','created'])
+          && d.code.matches('^[A-Z0-9]{8,20}$') && d.description is string
+          && d.description.size() > 0 && d.description.size() <= 300
+          && d.status == 0 && getAfter(track(d.code)).data.id == id;
+      }
+      allow read: if signed() && (own(resource.data) || admin());
+      allow create: if customer() && id.matches('^[A-Za-z0-9]{20}$') && own(request.resource.data)
+        && request.resource.data.created == request.time && valid(request.resource.data);
+      allow update: if customer() && own(resource.data) && resource.data.status == 0
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['code','description'])
+        && valid(request.resource.data)
+        && (resource.data.code == request.resource.data.code || !existsAfter(track(resource.data.code)));
+      allow delete: if customer() && own(resource.data) && resource.data.status == 0
+        && !existsAfter(track(resource.data.code));
+    }
+  }
+}
