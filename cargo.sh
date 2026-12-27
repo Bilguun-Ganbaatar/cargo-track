@@ -44,6 +44,19 @@ demo|rules)
 local)
   flutter run -d "${DEVICE:?}" --dart-define=DEMO=true
   ;;
+shot)
+  case "${2:-}" in
+    login|form|customer|admin|weight|details) ;;
+    *) echo "bash cargo.sh shot login|form|customer|admin|weight|details"; exit 1;;
+  esac
+  mkdir -p screenshots
+  tmp=$(mktemp)
+  trap 'rm -f "$tmp"' EXIT
+  adb -s "${DEVICE:-emulator-5554}" exec-out screencap -p > "$tmp"
+  file "$tmp" | grep -q "PNG image" || exit 1
+  cp "$tmp" "screenshots/$2.png"
+  echo "screenshots/$2.png"
+  ;;
 run|apk)
   flutter pub get
   node tool/config.mjs
@@ -52,7 +65,9 @@ run|apk)
     flutter run -d "$device" --dart-define-from-file=.dart_tool/cargo.json
   else
     flutter build apk --release --dart-define-from-file=.dart_tool/cargo.json
+    cp build/app/outputs/flutter-apk/app-release.apk "$HOME/Downloads/CargoTrack-22B1NUM6552.apk"
+    echo "Downloads/CargoTrack-22B1NUM6552.apk"
   fi
   ;;
-*) echo "bash cargo.sh test | demo | rules | run | apk"; exit 1;;
+*) echo "bash cargo.sh test | demo | rules | run | apk | shot"; exit 1;;
 esac

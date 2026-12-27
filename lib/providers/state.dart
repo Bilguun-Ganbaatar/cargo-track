@@ -48,19 +48,50 @@ class CargoList extends ChangeNotifier {
   int get total => boxes
       .where((c) => c.status != CargoStatus.delivered)
       .fold(0, (n, c) => n + (c.price ?? 0));
+  String query = '';
+  CargoStatus? stage;
+  int count(CargoStatus? s) =>
+      s == null ? boxes.length : boxes.where((c) => c.status == s).length;
+  List<Cargo> get visible => boxes
+      .where(
+        (c) =>
+            (stage == null || c.status == stage) &&
+            (c.trackCode.contains(query) || c.phone.contains(query)),
+      )
+      .toList();
+  void search(String value) {
+    query = value.trim().toUpperCase();
+    notifyListeners();
+  }
+
+  void filter(CargoStatus? value) {
+    stage = value;
+    notifyListeners();
+  }
+
+  Timer? _watchdog;
   void reload() {
+    _watchdog?.cancel();
+    _watchdog = Timer(const Duration(seconds: 20), () {
+      if (!loading) return;
+      error = 'Сервер хариу өгсөнгүй. Холболтоо шалгана уу.';
+      loading = false;
+      notifyListeners();
+    });
     _sub?.cancel();
     loading = true;
     error = null;
     notifyListeners();
     _sub = repo.watch().listen(
       (data) {
+        _watchdog?.cancel();
         boxes = data;
         error = null;
         loading = false;
         notifyListeners();
       },
       onError: (Object e) {
+        _watchdog?.cancel();
         error = readable(e);
         loading = false;
         notifyListeners();
@@ -70,6 +101,7 @@ class CargoList extends ChangeNotifier {
 
   @override
   void dispose() {
+    _watchdog?.cancel();
     _sub?.cancel();
     super.dispose();
   }

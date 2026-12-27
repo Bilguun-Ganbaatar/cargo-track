@@ -98,19 +98,44 @@ class Shipments {
   CollectionReference<Map<String, dynamic>> get _keys =>
       store.collection('tracks');
 
+  final Map<String, Account> _profiles = {};
+  Future<Account> _owner(String uid) async {
+    if (uid == user.uid) return user;
+    if (!user.isAdmin) throw const Notice('Эрх хүрэхгүй байна');
+    if (_profiles.containsKey(uid)) return _profiles[uid]!;
+    final data = (await store.collection('accounts').doc(uid).get()).data();
+    if (data == null) throw const Notice('Эзний мэдээлэл олдсонгүй');
+    return _profiles[uid] = Account.fromMap({...data, 'uid': uid});
+  }
+
   Stream<List<Cargo>> watch() {
-    if (user.isAdmin) throw const Notice('Хэрэглэгчийн эрх шаардлагатай');
-    return _boxes
-        .where('owner', isEqualTo: user.uid)
+    final query = user.isAdmin
+        ? _boxes
+        : _boxes.where('owner', isEqualTo: user.uid);
+    return query
         .snapshots(includeMetadataChanges: true)
-        .where((s) => !s.metadata.hasPendingWrites)
+        .where((s) => !s.metadata.hasPendingWrites && !s.metadata.isFromCache)
         .asyncMap((s) async {
-          if (!s.metadata.isFromCache) {
-            final boxes = s.docs.map((d) {
-              final m = d.data();
-              return Cargo(
-                id: d.id,
-                ownerId: user.uid,
+          final owners = <String, Account>{};
+          final ids = s.docs.map((d) => d.data()['owner'] as String).toSet();
+          await Future.wait(
+            ids.map((uid) async {
+              owners[uid] = await _owner(uid);
+            }),
+          );
+          // Only the confirmed snapshot is mirrored. The status and all dates
+          // become visible together, including after switching accounts.
+          return db.transaction((tx) async {
+            await tx.delete('cargos');
+            await tx.delete('accounts');
+            for (final owner in owners.values) {
+              await tx.insert('accounts', owner.toMap());
+            }
+            for (final doc in s.docs) {
+              final m = doc.data();
+              final box = Cargo(
+                id: doc.id,
+                ownerId: m['owner'],
                 trackCode: m['code'],
                 description: m['description'],
                 status: CargoStatus.values[m['status'] as int],
@@ -118,30 +143,81 @@ class Shipments {
                 weight: (m['weight'] as num?)?.toDouble(),
                 price: m['price'] as int?,
               );
-            }).toList();
-            await db.transaction((tx) async {
-              // This file is a single-session mirror. Never mix accounts on logout.
-              await tx.delete('cargos');
-              await tx.delete('accounts');
-              await tx.insert('accounts', user.toMap());
-              for (final box in boxes) {
-                await tx.insert('cargos', box.toMap());
+              await tx.insert('cargos', box.toMap());
+              for (final st in CargoStatus.values.take(box.status.index + 1)) {
+                final time = st == CargoStatus.registered
+                    ? box.createdAt
+                    : (m[st.name] as Timestamp).toDate();
                 await tx.insert('cargo_history', {
                   'cargo_id': box.id,
-                  'status': 0,
-                  'changed_at': box.createdAt.toUtc().toIso8601String(),
+                  'status': st.index,
+                  'changed_at': time.toUtc().toIso8601String(),
                 });
               }
-            });
-          }
-          final rows = await db.query(
-            'cargos',
-            where: 'owner_id = ?',
-            whereArgs: [user.uid],
-            orderBy: 'created_at DESC',
-          );
-          return rows.map(Cargo.fromMap).toList();
+            }
+            final rows = await tx.query(
+              'cargos',
+              where: user.isAdmin ? null : 'owner_id = ?',
+              whereArgs: user.isAdmin ? null : [user.uid],
+              orderBy: 'created_at DESC',
+            );
+            final dates = <String, Map<CargoStatus, DateTime>>{};
+            for (final row in await tx.query('cargo_history')) {
+              final time = DateTime.parse(row['changed_at'] as String);
+              (dates[row['cargo_id'] as String] ??=
+                      {})[CargoStatus.values[row['status'] as int]] =
+                  time;
+            }
+            return rows.map((r) {
+              final owner = owners[r['owner_id']]!;
+              return Cargo.fromMap(
+                r,
+                ownerName: owner.name,
+                phone: owner.phone,
+                history: dates[r['id']]!,
+              );
+            }).toList();
+          });
         });
+  }
+
+  Future<void> weigh(Cargo box, double kg) => _process(box, kg: kg);
+  Future<void> advance(Cargo box) => _process(box);
+
+  Future<void> _process(Cargo box, {double? kg}) async {
+    if (!user.isAdmin) throw const Notice('Админ эрх шаардлагатай');
+    final ref = _boxes.doc(box.id);
+    await store.runTransaction<void>((tx) async {
+      final data = (await tx.get(ref)).data();
+      if (data == null ||
+          data['status'] != box.status.index ||
+          data['weight'] != box.weight ||
+          data['code'] != box.trackCode ||
+          data['description'] != box.description) {
+        throw const Notice('Ачаа өөрчлөгдсөн байна. Дахин нээнэ үү.');
+      }
+      if (kg != null) {
+        if (!CargoRules.canWeigh(user.isAdmin, box.status) ||
+            !CargoRules.validWeight(kg)) {
+          throw const Notice(
+            'Агуулахад байгаа ачаанд 0-ээс их, 1000 кг хүртэл жин оруулна уу.',
+          );
+        }
+        tx.update(ref, {'weight': kg, 'price': CargoRules.price(kg)});
+        return;
+      }
+      if (box.status == CargoStatus.delivered) {
+        throw const Notice('Ачааг олгосон байна');
+      }
+      final next = CargoStatus.values[box.status.index + 1];
+      if (!CargoRules.canAdvance(box.status, next, box.weight)) {
+        throw const Notice('Эхлээд жинг хадгална уу');
+      }
+      tx.update(ref, {
+        'status': next.index,
+        next.name: FieldValue.serverTimestamp(),
+      });
+    });
   }
 
   Future<void> save(String raw, String text, {Cargo? previous}) async {

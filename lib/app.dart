@@ -49,7 +49,20 @@ class _CargoAppState extends State<CargoApp> {
             const Scaffold(body: Center(child: CircularProgressIndicator())),
       ),
       GoRoute(path: '/login', builder: (_, _) => const SignIn()),
-      GoRoute(path: '/admin', builder: (_, _) => const AdminHome()),
+      GoRoute(
+        path: '/admin',
+        builder: (_, _) {
+          final user = session.user;
+          if (user == null || !user.isAdmin) return const SizedBox.shrink();
+          return ChangeNotifierProvider(
+            key: ValueKey(user.uid),
+            create: (_) => CargoList(
+              Shipments(widget.accounts.store, widget.database, user),
+            ),
+            child: const AdminHome(),
+          );
+        },
+      ),
       GoRoute(
         path: '/customer',
         builder: (_, _) {

@@ -8,6 +8,8 @@ import '../models/cargo.dart';
 import '../providers/state.dart';
 import '../widgets/brand.dart';
 
+part 'admin.dart';
+
 AppBar header(BuildContext context) => AppBar(
   title: const Mark(),
   actions: [
@@ -25,53 +27,6 @@ AppBar header(BuildContext context) => AppBar(
     ),
   ],
 );
-
-class AdminHome extends StatelessWidget {
-  const AdminHome({super.key});
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: header(context),
-    body: ListView(
-      padding: const EdgeInsets.all(22),
-      children: [
-        Text('Админ самбар', style: Theme.of(context).textTheme.headlineMedium),
-        const SizedBox(height: 16),
-        StreamBuilder(
-          stream: context
-              .read<Session>()
-              .repo
-              .store
-              .collection('cargos')
-              .snapshots(),
-          builder: (context, s) {
-            if (s.hasError) return Problem(readable(s.error!));
-            if (!s.hasData) return const LinearProgressIndicator();
-            final docs = s.data!.docs;
-            return Column(
-              children: [
-                Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.warehouse_outlined),
-                    title: const Text('Нийт ачаа'),
-                    trailing: Text('${docs.length}'),
-                  ),
-                ),
-                for (final st in CargoStatus.values)
-                  ListTile(
-                    title: Text(st.label),
-                    trailing: Text(
-                      '${docs.where((d) => d.data()['status'] == st.index).length}',
-                    ),
-                  ),
-                if (docs.isEmpty) const Text('Ачаа бүртгэгдээгүй байна'),
-              ],
-            );
-          },
-        ),
-      ],
-    ),
-  );
-}
 
 class CustomerHome extends StatelessWidget {
   const CustomerHome({super.key});
@@ -251,12 +206,23 @@ class CustomerHome extends StatelessWidget {
 }
 
 void openSheet(BuildContext context, Shipments repo, [Cargo? box]) {
+  final state = context.read<CargoList>();
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     showDragHandle: true,
-    builder: (_) => CargoSheet(repo, box),
+    builder: (_) => ListenableBuilder(
+      listenable: state,
+      builder: (_, _) {
+        if (box == null) return CargoSheet(repo, null);
+        final current = state.boxes.where((b) => b.id == box.id).firstOrNull;
+        if (current == null) {
+          return const SafeArea(child: ListTile(title: Text('Ачаа олдсонгүй')));
+        }
+        return CargoSheet(repo, current);
+      },
+    ),
   );
 }
 
@@ -272,6 +238,7 @@ class _CargoSheetState extends State<CargoSheet> {
   final form = GlobalKey<FormState>();
   late final code = TextEditingController(text: widget.box?.trackCode);
   late final desc = TextEditingController(text: widget.box?.description);
+  late final Cargo? original = widget.box;
   late bool editing = widget.box == null;
   bool busy = false;
   String? error;
@@ -313,7 +280,7 @@ class _CargoSheetState extends State<CargoSheet> {
       if (remove) {
         await widget.repo.remove(widget.box!);
       } else {
-        await widget.repo.save(code.text, desc.text, previous: widget.box);
+        await widget.repo.save(code.text, desc.text, previous: original);
       }
       if (mounted) Navigator.pop(context);
     } catch (e) {
@@ -351,7 +318,11 @@ class _CargoSheetState extends State<CargoSheet> {
               ),
               const SizedBox(height: 18),
               if (error != null) Problem(error!),
-              if (editing) ...[
+              if (editing &&
+                  box != null &&
+                  box.status != CargoStatus.registered)
+                const Problem('Төлөв өөрчлөгдсөн тул засах боломжгүй.')
+              else if (editing) ...[
                 TextFormField(
                   key: const Key('track'),
                   controller: code,
@@ -397,7 +368,9 @@ class _CargoSheetState extends State<CargoSheet> {
                       color: st.index <= box.status.index ? ink : Colors.grey,
                     ),
                     title: Text(st.label),
-                    subtitle: st.index == 0 ? Text(date(box.createdAt)) : null,
+                    subtitle: box.entered(st) == null
+                        ? null
+                        : Text(date(box.entered(st)!)),
                   ),
                 if (box.status == CargoStatus.registered) ...[
                   FilledButton(

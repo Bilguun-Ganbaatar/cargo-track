@@ -31,8 +31,26 @@ service cloud.firestore {
         return d.keys().hasOnly(['code','description','owner','status','created'])
           && d.code.matches('^[A-Z0-9]{8,20}$') && d.description is string
           && d.description.size() > 0 && d.description.size() <= 300
-          && d.status == 0 && getAfter(track(d.code)).data.id == id;
+          && d.status is int && d.status == 0 && getAfter(track(d.code)).data.id == id;
       }
+      function weigh(old, d, changed) {
+        return old.status == 1 && changed.hasOnly(['weight','price'])
+          && d.weight is number && d.weight > 0 && d.weight <= 1000
+          && d.price is int && d.price == (d.weight * 2700 < 3000 ? 3000 : int(d.weight * 2700 + 0.5));
+      }
+      function advance(old,d,changed) {
+        return d.status is int && d.status == old.status + 1 && d.status <= 4
+          && (d.status != 2 || (old.weight > 0 && old.weight <= 1000))
+          && ((d.status == 1 && changed.hasOnly(['status','warehouse']) && d.warehouse == request.time)
+           || (d.status == 2 && changed.hasOnly(['status','transit']) && d.transit == request.time)
+           || (d.status == 3 && changed.hasOnly(['status','arrived']) && d.arrived == request.time)
+           || (d.status == 4 && changed.hasOnly(['status','delivered']) && d.delivered == request.time));
+      }
+      function process(old,d) {
+        let changed = d.diff(old).affectedKeys();
+        return weigh(old,d,changed) || advance(old,d,changed);
+      }
+      allow update: if admin() && process(resource.data,request.resource.data);
       allow read: if signed() && (own(resource.data) || admin());
       allow create: if customer() && id.matches('^[A-Za-z0-9]{20}$') && own(request.resource.data)
         && request.resource.data.created == request.time && valid(request.resource.data);

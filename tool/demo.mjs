@@ -34,14 +34,50 @@ if(process.argv[2]==='check'){
   return r.json();
  };
  await load(b,403); await load(admin,200);
+ const query=(token,owner,expected)=>send(url+':runQuery',{structuredQuery:{
+   from:[{collectionId:'cargos'}],
+   ...(owner?{where:{fieldFilter:{field:{fieldPath:'owner'},op:'EQUAL',value:{stringValue:owner}}}}:{})
+ }},token,expected);
+ await query(admin.idToken,null,200);
+ await query(a.idToken,a.localId,200);
+ await query(a.idToken,null,403);
+ await commit(a.idToken,[profile(a,'88000001','admin')],403);
+ await commit(b.idToken,[put('tracks/'+code,{id:'b'.repeat(20)})],403);
  const item=await load(a,200);
  const change=obj=>({update:{name:doc(path),fields:{...item.fields,...fields(obj)}}});
  await commit(a.idToken,[change({status:1})],403);
  await commit(b.idToken,[change({description:'Bad'})],403);
+ await commit(admin.idToken,[change({description:'Bad'})],403);
  await commit(a.idToken,[change({description:'Shoes'})]);
  const drop=c=>({delete:doc('tracks/'+c)});
  await commit(a.idToken,[drop(code)],403);
  await commit(a.idToken,[drop(code),put('tracks/CN888888',{id}),change({code:'CN888888'})]);
  await commit(a.idToken,[drop('CN888888'),{delete:doc(path)}]);
+ await commit(a.idToken,[create,put('tracks/'+code,{id})]);
+ const step=(status,key)=>({update:{name:doc(path),fields:fields({status})},updateMask:{fieldPaths:['status']},updateTransforms:[{fieldPath:key,setToServerValue:'REQUEST_TIME'}]});
+ const weight=(kg,price)=>({update:{name:doc(path),fields:{weight:{doubleValue:kg},price:{integerValue:String(price)}}},updateMask:{fieldPaths:['weight','price']}});
+ const act=(write,status=200)=>commit(admin.idToken,[write],status);
+ await act(weight(2,5400),403);
+ await act(step(2,'transit'),403);
+ await act(step(1,'arrived'),403);
+ await commit(a.idToken,[step(1,'warehouse')],403);
+ await act(step(1,'warehouse'));
+ await act(step(2,'transit'),403);
+ await commit(a.idToken,[drop(code),{delete:doc(path)}],403);
+ await act(weight(0,3000),403);
+ await act(weight(1001,2702700),403);
+ await act(weight(2.5,3000),403);
+ await act(weight(0.5,3000));
+ await act(weight(1.234,3332));
+ await act(weight(2.5,6750));
+ await act(step(2,'transit'));
+ await act(weight(3,8100),403);
+ await act(step(1,'warehouse'),403);
+ await act(step(3,'arrived'));
+ await act(step(4,'delivered'));
+ await act(step(5,'closed'),403);
+ const finished=(await load(a,200)).fields;
+ for(const field of ['created','warehouse','transit','arrived','delivered']) assert.ok(finished[field].timestampValue);
+ assert.equal(finished.price.integerValue,'6750');
  console.log('Rules checks passed');
 }

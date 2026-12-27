@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -47,23 +49,7 @@ Future<void> main() async {
       await auth.useAuthEmulator('10.0.2.2', 9198);
       store.useFirestoreEmulator('10.0.2.2', 8188);
       store.settings = store.settings.copyWith(persistenceEnabled: false);
-      // A new local emulator session has a fresh set of users.
-      if (auth.currentUser != null) {
-        try {
-          await auth.currentUser!.reload().timeout(const Duration(seconds: 10));
-        } on FirebaseAuthException catch (e) {
-          if ([
-            'user-not-found',
-            'user-disabled',
-            'invalid-user-token',
-            'user-token-expired',
-          ].contains(e.code)) {
-            await auth.signOut();
-          } else {
-            rethrow;
-          }
-        }
-      }
+      await restoreDemoSession(auth);
     }
     final db = await AppDatabase.open(
       databaseFactory,
@@ -71,6 +57,10 @@ Future<void> main() async {
     );
     runApp(CargoApp(accounts: Accounts(auth, store), database: db, demo: demo));
   } catch (e) {
+    final detail = e is FirebaseException
+        ? '${e.plugin}/${e.code}'
+        : e.runtimeType.toString();
+    debugPrint('CargoTrack startup: $detail');
     runApp(
       MaterialApp(
         home: Scaffold(
@@ -80,7 +70,7 @@ Future<void> main() async {
               child: Text(
                 e is StateError
                     ? e.message
-                    : 'Firebase эсвэл SQLite тохиргоог шалгана уу. ${e.runtimeType}',
+                    : 'Firebase эсвэл SQLite тохиргоог шалгана уу. $detail',
               ),
             ),
           ),
@@ -88,4 +78,20 @@ Future<void> main() async {
       ),
     );
   }
+}
+
+// Local Auth Emulator users disappear when the demo server stops.
+// Only the demo entry point calls this recovery path.
+Future<void> restoreDemoSession(FirebaseAuth auth) async {
+  final user = auth.currentUser;
+  if (user == null) return;
+  try {
+    await user.reload().timeout(const Duration(seconds: 10));
+    return;
+  } on FirebaseAuthException catch (e) {
+    debugPrint('CargoTrack demo reload: ${e.code}');
+  } on TimeoutException {
+    debugPrint('CargoTrack demo reload: timeout');
+  }
+  await auth.signOut();
 }
